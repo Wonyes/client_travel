@@ -1,258 +1,208 @@
-# ✈️ Travelidge
+# Travelidge
 
-> **Travelidge**는 소상공인 및 여행업체를 위한 **온라인 예약/결제 통합 관리 시스템**입니다.  
-> 자체 플랫폼과 **네이버 스마트스토어**를 연동하여 상품 등록부터 예약, 결제, 주문 관리까지 한 번에 처리할 수 있도록 지원합니다.
+여행·체험 상품을 고르고, 날짜를 정해 예약하고, 결제까지 하는 모바일 웹 서비스입니다.
+업체는 관리자 페이지에서 상품을 등록하고, 자체 판매 채널과 네이버 스마트스토어 주문을 함께 관리합니다.
 
-- 소상공인 및 업체는 **쉽고 빠르게 상품을 등록**할 수 있습니다.
-- 고객은 **간편하게 예약 및 결제**를 통해 원활한 사용자 경험을 제공합니다.
+<!-- 개발 기간, 팀 구성(프론트 n명·백엔드 n명), 맡은 역할을 여기에 적어 주세요 -->
 
----
-
-## 🌐 배포 링크
-
-| **페이지** | **바로가기** |
+| 페이지 | 주소 |
 | :--- | :--- |
-| **사용자 페이지** | [🔗 사용자페이지 바로가기](https://travelidge.store) |
-| **관리자 페이지** | [🔗 관리자페이지 바로가기](https://admin.travelidge.store) |
-| **API 명세서** | [🔗 API명세서 바로가기](https://api.travelidge.store/swagger-ui) |
+| 사용자 페이지 | https://travelidge.store |
+| 관리자 페이지 | https://admin.travelidge.store |
+| API 명세서 | https://api.travelidge.store/swagger-ui |
 
----
+## 기술 스택
 
-## 🔧 기술적 도전과 해결 (Troubleshooting & Engineering)
+| 구분 | 사용 기술 |
+| :--- | :--- |
+| 화면 | React 18, TypeScript, Vite, styled-components |
+| 데이터 | TanStack Query v5 (서버 데이터), Zustand (화면 상태), Axios |
+| 라우팅 | React Router |
+| 결제 | 토스페이먼츠 결제창 SDK |
+| 배포 | AWS EC2, Caddy (정적 파일 서빙·HTTPS) |
 
-### 1️⃣ Toss 결제 파이프라인 구축 및 단일 라우팅 가드 (UX 최적화)
+## 문제를 풀어 간 과정
+
+### 1. 결제: 금액 검증과 중복 승인 막기
+
+**문제**
+토스 결제위젯은 백엔드의 결제 API 구조와 맞지 않았습니다. 또 결제를 끝낸 뒤 뒤로가기를 누르면 이미 결제한 주문서로 돌아갈 수 있었습니다.
+
+**해결**
+- 결제창 방식으로 바꾸고 순서를 이렇게 정했습니다. 서버에 결제 금액 저장 → 결제 요청 → 성공 주소로 결제 정보 전달 → 서버가 저장된 금액과 비교한 뒤 승인 → 화면에 결과 표시. 화면에서 금액을 바꿔도 서버 검증에서 걸립니다.
+- 주문서를 상품별 주소로 띄우지 않고 `/product/orderform` 한 곳에서 가장 최근 주문만 보이게 했습니다. 장바구니 구매와 바로 구매도 이 주문서 하나로 합쳤습니다.
+- 성공 화면에서 승인 요청은 한 번만 보냅니다. 화면이 다시 그려져도 같은 결제를 두 번 승인하지 않습니다.
+- 서버 승인이 끝나기 전에는 "결제 완료"를 보여 주지 않습니다. 승인에 실패하거나 연결이 끊기면 실패 화면으로 보내고, 실패 화면에서 뒤로가기를 누르면 홈으로 이동합니다.
+
+### 2. 관심상품 하트: 여러 목록을 한 번에 맞추기
+
+**문제**
+홈의 추천·베스트·전체 목록과 상세 화면에 같은 상품이 동시에 보입니다. 한 곳에서 하트를 누르면 다른 목록의 같은 상품은 새로고침해야 바뀌었습니다.
+
+**해결**
+- 하트를 누르는 순간 React Query 캐시 전체에서 같은 상품을 찾아 하트 상태만 바꿉니다(낙관적 업데이트). 목록(배열·페이지)과 상세(단일 객체)처럼 응답 모양이 달라도 같은 함수로 처리합니다.
+- 바꾸기 전 값을 저장해 두었다가 요청이 실패하면 원래대로 되돌립니다.
+- 해당 상품이 없는 캐시는 건드리지 않아 관계없는 화면이 다시 그려지지 않습니다.
+
+### 3. 첫 로딩 줄이기와 캐시 전략
+
+**문제**
+모든 화면 코드가 JS 파일 하나(2.1MB, 압축 후 약 580KB)에 들어 있어서 홈만 열어도 결제·마이페이지 코드까지 받았습니다. 또 서버 데이터 캐시 시간이 전부 0이라 탭을 오갈 때마다 같은 데이터를 다시 요청했습니다.
+
+**해결**
+- 홈을 뺀 화면을 `React.lazy`로 나눠 처음 받는 JS를 **압축 후 약 580KB → 150KB**로 줄였습니다. 화면 코드를 받는 동안에도 헤더와 하단 탭은 그대로 두고 본문에만 스켈레톤을 보여 줍니다.
+- 1.3MB인 HEIC(아이폰 사진) 변환 라이브러리는 리뷰에 HEIC 사진을 고를 때만 받습니다.
+- 캐시 시간을 데이터 성격에 맞춰 나눴습니다. 상품 목록·후기는 1분, 상세는 30초, 거의 안 바뀌는 사유 목록은 30분입니다. 장바구니·관심상품·주문서는 항상 최신이어야 해서 0으로 두었습니다.
+- 결제를 마치거나 리뷰를 쓰고 지운 뒤에는 상품 캐시를 바로 무효화해 재고와 후기 수가 늦게 바뀌지 않게 했습니다.
+- 캐시가 길어지면서 다른 상품의 문의·후기가 섞여 보일 수 있던 캐시 키를 상품별로 나눴습니다.
+
+### 4. 디자인 통일과 접근성
+
+**문제**
+화면마다 카드 모양, 여백, 버튼 스타일이 달랐습니다. 클릭할 수 있는 카드 대부분이 `div`라 키보드나 스크린리더로는 쓸 수 없었습니다.
+
+**해결**
+- 색·모서리·그림자를 디자인 토큰으로 모으고, 회색 바탕 위 흰 카드와 누르면 들어가는 점토(clay) 버튼으로 모든 화면을 맞췄습니다.
+- 카드 안에 하트 같은 다른 버튼이 있어 `<button>`으로 바꿀 수 없는 곳은 `role`·`tabIndex`·Enter/Space 처리를 묶은 공통 함수로 키보드 조작을 지원했습니다.
+- 키보드로 이동할 때만 포커스 테두리를 보여 주고, 움직임 줄이기 설정을 켠 사용자에게는 애니메이션을 끕니다.
+- 320px 화면에서 달력 토요일이 잘리거나 긴 주문번호가 화면 밖으로 나가던 문제를 고쳤습니다.
+
+### 5. 실제 사용 흐름으로 QA
+
+버튼이 눌리는지만 보지 않고 실제 기능 흐름(담기 → 구매 → 결제 → 취소, 리뷰·문의 작성, 회원정보 수정, 로그아웃 상태 접근)을 따라가며 확인했습니다. 이 과정에서 찾아 고친 문제입니다.
+
+- 재고보다 많은 수량을 고를 수 있던 문제
+- 날짜가 지난 장바구니 상품을 바로 구매할 수 있던 문제
+- 장바구니 담기가 실패해도 "담겼습니다"가 먼저 뜨던 문제
+- 닉네임 중복 확인 뒤 글자를 바꿔도 그대로 저장되던 문제
+- 공백만 입력한 문의·리뷰가 글자 수 검사를 통과하던 문제
+- 별점이 "4.8.0"처럼 보이던 표시 오류
+
+### 6. 배포: Jenkins·Docker에서 EC2 정적 배포로
+
+처음에는 Jenkins와 Docker로 빌드·배포했는데, 프론트엔드 빌드와 배포 시간이 길었습니다. 지금은 빌드한 정적 파일을 AWS EC2에 올리고 Caddy가 직접 서빙합니다. Caddy가 HTTPS 인증서 발급과 갱신을 맡고, SPA 새로고침은 `try_files {path} /index.html`로 처리합니다.
+
+## 화면
+
 <details open>
-<summary><b>커스텀 API 연동, 단일 주문서 유지 및 '뒤로가기' 중복 결제 완벽 차단</b></summary>
+<summary><b>메인, 탐색, 상세</b></summary>
 <br />
-
-**문제 상황**
-토스페이먼츠를 처음 연동하면서 결제위젯 방식은 백엔드 결제 API 구조와 맞지 않아 적용하기 어렵다고 판단했습니다.
-또 결제를 마친 뒤 브라우저 뒤로가기를 누르면 이미 결제한 상품의 결제창으로 다시 들어갈 수 있는 문제를 발견했습니다.
-
-**해결 방법**
-- 결제창(API 개별 연동) 방식으로 변경
-  결제 금액을 서버에 먼저 저장 ➔ 결제 요청 ➔ 성공 URL로 결제 정보 전달 ➔ 서버에서 승인 API로 금액 확인 후 결제 완료 ➔ 화면에 결과 반영
-  카드·계좌이체·가상계좌·휴대폰·문화상품권 5가지 결제수단을 지원합니다.
-- 주문서 단일화
-  주문서를 상품별 주소로 띄우지 않고 `/product/orderform` 하나에서 가장 최근에 요청한 주문만 보이도록 했습니다.
-  장바구니와 바로구매로 나뉘어 있던 결제 진입 경로도 이 주문서 하나로 합쳤습니다.
-</details>
-
-### 2️⃣ 상태 동기화의 함정 극복 및 TanStack Query 최적화
-<details open>
-<summary><b>새로고침 없는 '관심 상품(찜하기)' 다중 리스트 동기화 구현</b></summary>
-<br />
-
-**문제 상황:** 메인 페이지의 추천/베스트/일반 상품 리스트에 동일한 상품이 중복 노출될 수 있습니다. 한 리스트에서 찜하기(하트)를 누르면 다른 리스트에 있는 동일 상품의 하트는 불이 켜지지 않아, 사용자가 새로고침을 해야만 전체 뷰가 동기화되는 문제가 발생했습니다.
-
-**해결 방안:**
-- 단일 하트 컴포넌트에 로컬 상태를 두지 않고, 부모로부터 식별자(`id`), 상태(`favorites`), 제어 함수(`onFavorite`)를 Props로 명확히 주입받아 동일 상품 여부를 렌더링 단계에서 비교하도록 개편했습니다.
-- **TanStack Query 도입:** 공식 문서와 블로그를 깊게 탐독하며 Axios와 Query를 연동했습니다. `useMutation`을 활용해 찜하기 성공 시 해당 상품 ID와 관련된 캐시를 즉각 업데이트하여, **새로고침 없이도 모든 리스트의 하트 UI가 즉각(Optimistic) 동기화되도록 사용성을 대폭 개선**했습니다.
-</details>
-
-### 3️⃣ 백엔드 밀착 협업을 통한 API 스펙 설계 및 Constant 상태 매핑
-<details open>
-<summary><b>디자인/기획 주도 및 복잡한 커머스 상태 코드의 프론트엔드 규격화</b></summary>
-<br />
-
-**문제 상황:** 서비스 사용성 최적화를 위해 기획 단계부터 백엔드 API 스펙(요청/응답/에러 포맷) 조율에 큰 어려움이 있었습니다. 또한 커머스 특성상 취소, 환불 등 수많은 주문 상태값이 영문 문자열(`CANCEL_REQUEST` 등)로 전달되어 UI 처리가 파편화될 우려가 있었습니다.
-
-**해결 방안:**
-- **일일 기획/디자인 피드백:** Figma를 기반으로 백엔드 개발자와 매일 화면을 공유하며 협의를 진행했습니다. 보내고 받는 데이터 스펙을 하나하나 정의하고, 불필요한 페이로드를 제거했으며, 완벽한 에러 핸들링을 위해 Error Response 포맷까지 별도 규격화하여 컴포넌트에 반영했습니다.
-- **Constant 기반 Switch 매핑:** 서버에서 내려주는 영문 상태 상수(Constant)를 프론트엔드 단의 상태 객체로 분리했습니다. `Switch` 문을 활용해 `CANCEL_REQUEST` ➔ '취소' 와 같이 각 상태별 텍스트와 전용 CSS 라벨이 자동으로 렌더링되도록 코드를 구조화했습니다.
-</details>
-
-### 4️⃣ 인터랙션(Animation) 기반의 앱(App) 라이크 UX 구현
-<details open>
-<summary><b>디자인 4회 전면 개편 및 트렌디한 마이크로 인터랙션 적용</b></summary>
-<br />
-
-**해결 과정:** 최신 트렌드에 맞는 최상의 UI/UX를 찾기 위해 레퍼런스를 끝없이 취합하며 프로젝트 전체 디자인을 4번이나 전면 개편했습니다. 특히 딱딱한 웹 브라우저의 느낌을 지우기 위해, 주문 시트 등장이나 캘린더 오픈 동작 시 **마이크로 애니메이션과 인터랙션**을 정교하게 다듬어 마치 네이티브 모바일 앱(App)을 사용하는 듯한 부드러운 사용자 경험(UX 최적화)을 제공하는 데 심혈을 기울였습니다.
-</details>
-
-### 5️⃣ (DevOps) 빌드 병목 해결을 위한 AWS EC2 & Nginx 마이그레이션
-<details open>
-<summary><b>Jenkins/Docker 환경의 한계를 직접 돌파한 인프라 구축 경험</b></summary>
-<br />
-
-**해결 과정:** 초기 Jenkins와 Docker를 활용한 CI/CD 환경에서 프론트엔드 빌드/배포 속도 저하 현상이 심각했습니다. 이를 타개하기 위해 기술 블로그를 참고하여 **AWS EC2 환경으로 직접 마이그레이션을 단행**했습니다. 추가로 `Nginx`를 직접 세팅해 안정적인 웹 서버 환경을 구축하며, 문제 발생 시 인프라 단까지 파고들어 해결해 내는 역량을 증명했습니다.
-</details>
-
-<br />
-
----
-
-## 🖥️ 사용자 및 관리자 서비스 UI (Gallery)
-
-<details>
-<summary style="font-size: 1.5rem; font-weight: bold; cursor: pointer; color: #0052CC;">🛍️ 메인, 탐색 및 상세 페이지 (클릭하여 열기)</summary>
-<br />
-<p align="left"><i>상품 탐색부터 상세 정보 확인까지의 주요 UI입니다.</i></p>
 <table width="100%">
   <tr align="center">
-    <td width="50%"><img src="https://github.com/user-attachments/assets/bcafb10c-45ca-4775-9b05-e1d66f0fe612" width="65%" /></td>
-    <td width="50%"><img src="https://github.com/user-attachments/assets/845ae749-589e-4c7c-9e79-0dc27d72f697" width="65%" /></td>
+    <td width="50%"><img src="docs/screens/01-home.jpg" width="65%" alt="메인" /></td>
+    <td width="50%"><img src="docs/screens/02-search.jpg" width="65%" alt="검색" /></td>
   </tr>
+  <tr align="center"><td><sub>메인: 추천·인기 상품</sub></td><td><sub>검색: 최근 검색어·후기 좋은 체험</sub></td></tr>
   <tr align="center">
-    <td><sub><i>메인 추천 및 베스트 상품</i></sub></td>
-    <td><sub><i>검색 및 실시간 인기 검색어</i></sub></td>
+    <td width="50%"><img src="docs/screens/03-favorite.jpg" width="65%" alt="관심상품" /></td>
+    <td width="50%"><img src="docs/screens/04-detail.jpg" width="65%" alt="상품 상세" /></td>
   </tr>
+  <tr align="center"><td><sub>관심상품</sub></td><td><sub>상품 상세</sub></td></tr>
   <tr align="center">
-    <td width="50%"><img src="https://github.com/user-attachments/assets/20836e4b-1e11-408c-8544-c9a991ec5d9c" width="65%" /></td>
-    <td width="50%"><img src="https://github.com/user-attachments/assets/a991e4ef-a70e-4eca-bcb3-146e74ec28ba" width="65%" /></td>
+    <td width="50%"><img src="docs/screens/05-detail-inquiry.jpg" width="65%" alt="상품 문의" /></td>
+    <td width="50%"><img src="docs/screens/06-detail-review.jpg" width="65%" alt="상품 후기" /></td>
   </tr>
-  <tr align="center">
-    <td><sub><i>관심 상품 (찜하기) 목록</i></sub></td>
-    <td><sub><i>상품 상세 페이지</i></sub></td>
-  </tr>
-  <tr align="center">
-    <td width="50%"><img src="https://github.com/user-attachments/assets/2b690713-1e26-4efe-b1e1-968f875ffacb" width="65%" /></td>
-    <td width="50%"><img src="https://github.com/user-attachments/assets/4db6baff-3a6f-4d2a-ac5a-ab015905a0a9" width="65%" /></td>
-  </tr>
-  <tr align="center">
-    <td><sub><i>상품 상세 내 1:1 문의 탭</i></sub></td>
-    <td><sub><i>상품 상세 내 리뷰 탭</i></sub></td>
-  </tr>
-</table>
-</details>
-<br />
-
-<details>
-<summary style="font-size: 1.5rem; font-weight: bold; cursor: pointer; color: #0052CC;">💳 장바구니 및 결제 연동 (클릭하여 열기)</summary>
-<br />
-<p align="left"><i>장바구니 담기부터 토스페이먼츠 간편 결제까지의 파이프라인입니다.</i></p>
-<table width="100%">
-  <tr align="center">
-    <td width="50%"><img src="https://github.com/user-attachments/assets/479b7b48-e7c2-4105-9643-b099f26e38d9" width="65%" /></td>
-    <td width="50%"><img src="https://github.com/user-attachments/assets/6a8b4ca6-8437-4df9-b260-3068a1fa13a5" width="65%" /></td>
-  </tr>
-  <tr align="center">
-    <td><sub><i>장바구니 리스트</i></sub></td>
-    <td><sub><i>상품 결제(주문서) 페이지</i></sub></td>
-  </tr>
-  <tr align="center">
-    <td width="50%"><img src="https://github.com/user-attachments/assets/8bfe97d7-d8ae-4366-b1ff-05c8e5beff9e" width="65%" /></td>
-    <td width="50%"><img src="https://github.com/user-attachments/assets/13e22342-d1f9-469d-9ab0-107569dc6fbc" width="65%" /></td>
-  </tr>
-  <tr align="center">
-    <td><sub><i>토스페이먼츠(Toss) 연동 결제</i></sub></td>
-    <td><sub><i>결제 완료 페이지</i></sub></td>
-  </tr>
-</table>
-</details>
-<br />
-
-<details>
-<summary style="font-size: 1.5rem; font-weight: bold; cursor: pointer; color: #0052CC;">👤 마이페이지 및 정보수정 (클릭하여 열기)</summary>
-<br />
-<p align="left"><i>개인 프로필 관리 및 내 정보 수정 인터페이스입니다.</i></p>
-<table width="100%">
-  <tr align="center">
-    <td width="50%"><img src="https://github.com/user-attachments/assets/c3aba5e0-ca40-409d-b2ea-e647f53edbf5" width="65%" /></td>
-    <td width="50%"><img src="https://github.com/user-attachments/assets/42ee9ea6-ced2-4eee-8a6a-7844866923ce" width="65%" /></td>
-  </tr>
-  <tr align="center">
-    <td><sub><i>마이 페이지 홈</i></sub></td>
-    <td><sub><i>회원정보 수정 홈</i></sub></td>
-  </tr>
-  <tr align="center">
-    <td width="50%"><img src="https://github.com/user-attachments/assets/9a55fe97-3884-4b0e-81a4-52ac5d0af37d" width="65%" /></td>
-    <td width="50%"><img src="https://github.com/user-attachments/assets/4776becf-5b36-47e2-b181-876ba7f74c0a" width="65%" /></td>
-  </tr>
-  <tr align="center">
-    <td><sub><i>이름 변경 모달</i></sub></td>
-    <td><sub><i>닉네임 변경 폼</i></sub></td>
-  </tr>
-  <tr align="center">
-    <td colspan="2"><img src="https://github.com/user-attachments/assets/955fa59c-da06-4932-9388-be722efe249f" width="32%" /></td>
-  </tr>
-  <tr align="center">
-    <td colspan="2"><sub><i>전화번호 변경 폼</i></sub></td>
-  </tr>
-</table>
-</details>
-<br />
-
-<details>
-<summary style="font-size: 1.5rem; font-weight: bold; cursor: pointer; color: #0052CC;">🔄 주문 관리, 리뷰 및 CS 내역 (클릭하여 열기)</summary>
-<br />
-<p align="left"><i>구매/취소 내역 확인 및 리뷰 작성, 고객 문의 내역 관리 화면입니다.</i></p>
-<table width="100%">
-  <tr align="center">
-    <td width="50%"><img src="https://github.com/user-attachments/assets/0ba19cab-3066-4ec8-aef8-05dd51724abf" width="65%" /></td>
-    <td width="50%"><img src="https://github.com/user-attachments/assets/e20182f3-bd98-4444-a736-3c7028e440b4" width="65%" /></td>
-  </tr>
-  <tr align="center">
-    <td><sub><i>주문 및 구매 내역 리스트</i></sub></td>
-    <td><sub><i>구매 상세 내역 확인</i></sub></td>
-  </tr>
-  <tr align="center">
-    <td width="50%"><img src="https://github.com/user-attachments/assets/2fab49cb-4375-4cd7-96f8-0fb61c689b75" width="65%" /></td>
-    <td width="50%"><img src="https://github.com/user-attachments/assets/f1000d47-b522-497c-bac9-bd791ffb46c4" width="65%" /></td>
-  </tr>
-  <tr align="center">
-    <td><sub><i>주문 취소 신청 모달</i></sub></td>
-    <td><sub><i>취소 및 반품 완료 내역 확인</i></sub></td>
-  </tr>
-  <tr align="center">
-    <td width="50%"><img src="https://github.com/user-attachments/assets/ab748537-0f89-4803-9a33-7566f003ea44" width="65%" /></td>
-    <td width="50%"><img src="https://github.com/user-attachments/assets/75074a55-b3ec-4524-bd8d-59f2d865dc77" width="65%" /></td>
-  </tr>
-  <tr align="center">
-    <td><sub><i>환불 상세 처리 내역</i></sub></td>
-    <td><sub><i>나의 리뷰 리스트 확인</i></sub></td>
-  </tr>
-  <tr align="center">
-    <td width="50%"><img src="https://github.com/user-attachments/assets/35606ac3-7d94-4fd8-9ba1-4e54e474ac85" width="65%" /></td>
-    <td width="50%"><img src="https://github.com/user-attachments/assets/8987b8d3-4028-4f88-9e0b-ae7dfab014ed" width="65%" /></td>
-  </tr>
-  <tr align="center">
-    <td><sub><i>상품 리뷰 작성 폼</i></sub></td>
-    <td><sub><i>리뷰 작성 완료 확인</i></sub></td>
-  </tr>
-  <tr align="center">
-    <td colspan="2"><img src="https://github.com/user-attachments/assets/3966741e-3f6d-477b-96da-edf48ff38440" width="32%" /></td>
-  </tr>
-  <tr align="center">
-    <td colspan="2"><sub><i>나의 1:1 상품 문의 내역</i></sub></td>
-  </tr>
+  <tr align="center"><td><sub>상품 문의</sub></td><td><sub>상품 후기</sub></td></tr>
 </table>
 </details>
 
----
-
-## 🚀 주요 기능
-
-### ✅ 공통 및 아키텍처
-| **기능** | **설명** |
-| :--- | :--- |
-| **📅 모듈화된 입력 컴포넌트** | 캘린더, 인풋 등을 단일 컴포넌트에서 분기 처리하여 렌더링 최적화. |
-| **💬 중앙 제어 오버레이** | `openAlert`, `openConfirm` 등 함수 호출만으로 동작하는 글로벌 Modal/Toast 시스템. |
-| **🎨 공통 스타일 관리** | 상수(Constant) 및 공통 클래스로 디자인을 분리하여 일관성 및 재사용성 극대화. |
-| **✨ 앱(App) 라이크 인터랙션** | 주문서, 캘린더 등 주요 UI 렌더링 시 부드러운 애니메이션 및 인터랙션 적용. |
-| **🔢 페이징 처리** | 페이징 로직을 공통 커스텀 훅으로 처리하여 일관된 사용자 경험 제공. |
-| **🧩 동적 레이아웃 시스템** | `ScrollTable`, 리스트, 드롭다운 등을 컴포넌트화해 API 데이터 주입 시 자동 동작. |
-
-### 📦 데이터 및 상태 관리
-| **기능** | **설명** |
-| :--- | :--- |
-| **🗂️ 관심사 분리 (상태 관리)** | 서버 데이터는 `React Query`로, 클라이언트 뷰 상태는 `Zustand`로 분리하여 효율적 관리. |
-| **🔄 비동기 통신 제어** | 공통 API 래핑 모듈과 React Query를 활용해 데이터 패칭, 캐싱, 리페치 로직 간소화. |
-| **🗑️ 낙관적 동기화 업데이트** | 다중 리스트에 걸친 하트(찜하기) 및 리뷰 삭제 시, 서버 통신 전 UI를 즉각 동기화 처리. |
-| **📝 에러 및 상태 매핑** | 백엔드 에러 및 영문 상태 코드(`CANCEL_REQUEST` 등)를 프론트엔드 스펙에 맞춰 정밀하게 매핑. |
-
-### 👤 사용자 기능 (B2C)
-| **기능** | **설명** |
-| :--- | :--- |
-| **🔑 소셜 회원가입 및 로그인** | OAuth2를 활용한 소셜 로그인, 회원가입 및 프로필 정보 수정 기능 제공 |
-| **💳 상품 구매 및 결제 연동** | **Toss API 커스텀 연동**을 통해 간편 결제 파이프라인 및 중복 결제 방지 가드 구축 |
-| **📦 주문 라이프사이클 관리** | 단일 주문서 폼(`/orderform`) 제공 및 주문 취소/반품 등 상태 관리 기능 |
-| **⭐ 리뷰 및 커뮤니티** | 리뷰 작성(이미지 첨부), 별점 평가, 썸네일 지원 및 부적절 리뷰 신고 시스템 |
-| **🔍 상품 검색 및 필터링** | 실시간 인기 검색어 출력, 키워드 검색 및 관심 상품(즐겨찾기) 기능 제공 |
-| **💬 실시간 고객 소통** | 상품 상세 페이지 직접 문의 및 마이페이지 1:1 문의 내역 관리 시스템 |
-| **🖱️ 드래그 스크롤** | 여러 이미지가 있을 때 마우스 드래그로 가로 스크롤 지원 |
-
+<details>
+<summary><b>장바구니, 결제</b></summary>
 <br />
+<table width="100%">
+  <tr align="center">
+    <td width="50%"><img src="docs/screens/07-cart.jpg" width="65%" alt="장바구니" /></td>
+    <td width="50%"><img src="docs/screens/08-orderform.jpg" width="65%" alt="주문서" /></td>
+  </tr>
+  <tr align="center"><td><sub>장바구니</sub></td><td><sub>주문서</sub></td></tr>
+  <tr align="center">
+    <td width="50%"><img src="docs/screens/09-toss.jpg" width="65%" alt="토스 결제창" /></td>
+    <td width="50%"><img src="docs/screens/10-pay-success.jpg" width="65%" alt="결제 완료" /></td>
+  </tr>
+  <tr align="center"><td><sub>토스페이먼츠 결제창 (테스트)</sub></td><td><sub>결제 완료</sub></td></tr>
+</table>
+</details>
 
+<details>
+<summary><b>마이페이지, 회원정보</b></summary>
+<br />
+<table width="100%">
+  <tr align="center">
+    <td width="50%"><img src="docs/screens/11-mypage.jpg" width="65%" alt="마이페이지" /></td>
+    <td width="50%"><img src="docs/screens/12-myinfo.jpg" width="65%" alt="회원정보" /></td>
+  </tr>
+  <tr align="center"><td><sub>마이페이지</sub></td><td><sub>회원정보</sub></td></tr>
+  <tr align="center">
+    <td width="50%"><img src="docs/screens/13-name.jpg" width="65%" alt="이름 변경" /></td>
+    <td width="50%"><img src="docs/screens/14-nickname.jpg" width="65%" alt="닉네임 변경" /></td>
+  </tr>
+  <tr align="center"><td><sub>이름 변경</sub></td><td><sub>닉네임 변경·중복 확인</sub></td></tr>
+  <tr align="center">
+    <td colspan="2"><img src="docs/screens/15-phone.jpg" width="32%" alt="전화번호 변경" /></td>
+  </tr>
+  <tr align="center"><td colspan="2"><sub>전화번호 변경</sub></td></tr>
+</table>
+</details>
 
+<details>
+<summary><b>주문, 리뷰, 문의</b></summary>
+<br />
+<table width="100%">
+  <tr align="center">
+    <td width="50%"><img src="docs/screens/16-orders.jpg" width="65%" alt="주문 내역" /></td>
+    <td width="50%"><img src="docs/screens/17-order-detail.jpg" width="65%" alt="주문 상세" /></td>
+  </tr>
+  <tr align="center"><td><sub>주문 내역</sub></td><td><sub>주문 상세</sub></td></tr>
+  <tr align="center">
+    <td width="50%"><img src="docs/screens/18-cancel.jpg" width="65%" alt="취소 신청" /></td>
+    <td width="50%"><img src="docs/screens/19-claims.jpg" width="65%" alt="취소·반품 내역" /></td>
+  </tr>
+  <tr align="center"><td><sub>취소 신청</sub></td><td><sub>취소·반품 내역</sub></td></tr>
+  <tr align="center">
+    <td width="50%"><img src="docs/screens/20-claim-detail.jpg" width="65%" alt="환불 상세" /></td>
+    <td width="50%"><img src="docs/screens/21-my-reviews.jpg" width="65%" alt="내 리뷰" /></td>
+  </tr>
+  <tr align="center"><td><sub>환불 상세</sub></td><td><sub>내 리뷰</sub></td></tr>
+  <tr align="center">
+    <td width="50%"><img src="docs/screens/22-review-write.jpg" width="65%" alt="리뷰 작성" /></td>
+    <td width="50%"><img src="docs/screens/23-my-inquiry.jpg" width="65%" alt="내 문의" /></td>
+  </tr>
+  <tr align="center"><td><sub>리뷰 작성</sub></td><td><sub>1:1 문의 내역</sub></td></tr>
+</table>
+</details>
 
+## 주요 기능
+
+**사용자**
+| 기능 | 설명 |
+| :--- | :--- |
+| 로그인 | 카카오·구글 OAuth2 로그인, 회원정보(이름·닉네임·전화번호) 수정 |
+| 탐색 | 추천·베스트·전체 상품 목록, 키워드 검색, 최근 검색어 |
+| 예약·결제 | 달력으로 날짜 선택, 장바구니, 단일 주문서, 토스 결제 (카드·계좌이체·가상계좌·휴대폰·문화상품권) |
+| 주문 관리 | 주문 내역·상세, 취소·반품 신청과 환불 내역 |
+| 리뷰 | 별점과 사진 첨부(아이폰 HEIC 자동 변환), 내 리뷰 관리, 부적절한 리뷰 신고 |
+| 문의 | 상품 문의, 1:1 문의 작성과 답변 확인 |
+| 관심상품 | 하트로 저장, 모든 목록에 즉시 반영 |
+
+**공통 구조**
+| 구분 | 설명 |
+| :--- | :--- |
+| 오버레이 | `openAlert`, `openConfirm`, `openToast` 함수 호출만으로 띄우는 공통 모달·토스트 |
+| 상태 분리 | 서버 데이터는 TanStack Query, 화면 상태는 Zustand |
+| 주문 상태 표시 | 서버의 영문 상태 코드(`CANCEL_REQUEST` 등)를 한 곳에서 한글 문구와 색으로 변환 |
+| 공통 화면 | 빈 목록·불러오기 실패(다시 시도)·404·스켈레톤을 공통 컴포넌트로 통일 |
+| 페이지 이동 | 페이지네이션 로직을 공통 훅으로 분리 |
+
+## 로컬 실행
+
+```bash
+npm install
+npm run dev
+```
+
+`.env`에 아래 값이 필요합니다.
+
+| 이름 | 설명 |
+| :--- | :--- |
+| `VITE_SERVER_IP` | API 서버 주소 |
+| `VITE_TOSS_CLIENT_KEY` | 토스페이먼츠 클라이언트 키 |
